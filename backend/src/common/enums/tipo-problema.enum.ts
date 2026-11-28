@@ -8,7 +8,15 @@ export enum TipoProblema {
 export enum StatusProblema {
   PENDENTE = 'PENDENTE',
   APROVADO = 'APROVADO',
+  EM_ANALISE = 'EM_ANALISE',
+  EM_ANDAMENTO = 'EM_ANDAMENTO',
+  RESOLVIDO = 'RESOLVIDO',
   REJEITADO = 'REJEITADO',
+}
+
+export enum Papel {
+  CIDADAO = 'CIDADAO',
+  GESTOR = 'GESTOR',
 }
 
 export enum Sexo {

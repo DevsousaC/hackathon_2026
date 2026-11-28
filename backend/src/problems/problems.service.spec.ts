@@ -1,4 +1,8 @@
-import { UnprocessableEntityException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { CepRepository } from '../cep/cep.repository';
 import {
   StatusProblema,
@@ -26,7 +30,15 @@ describe('ProblemsService', () => {
   };
 
   let db: { transaction: jest.Mock };
-  let problems: { create: jest.Mock; addImage: jest.Mock };
+  let problems: {
+    create: jest.Mock;
+    addImage: jest.Mock;
+    addStatusHistory: jest.Mock;
+    findStatusForUpdate: jest.Mock;
+    updateStatus: jest.Mock;
+    exists: jest.Mock;
+    findStatusHistory: jest.Mock;
+  };
   let ceps: { ensureExists: jest.Mock };
   let storage: { upload: jest.Mock; delete: jest.Mock; getUrl: jest.Mock };
   let vision: { describe: jest.Mock };
@@ -35,7 +47,15 @@ describe('ProblemsService', () => {
 
   beforeEach(() => {
     db = { transaction: jest.fn((fn: (c: unknown) => unknown) => fn({})) };
-    problems = { create: jest.fn(), addImage: jest.fn() };
+    problems = {
+      create: jest.fn(),
+      addImage: jest.fn(),
+      addStatusHistory: jest.fn(),
+      findStatusForUpdate: jest.fn(),
+      updateStatus: jest.fn(),
+      exists: jest.fn(),
+      findStatusHistory: jest.fn(),
+    };
     ceps = { ensureExists: jest.fn() };
     storage = {
       upload: jest.fn().mockResolvedValue('problems/abc.jpg'),
@@ -121,5 +141,104 @@ describe('ProblemsService', () => {
 
     await expect(service.create('user-1', dto, image)).rejects.toBe(dbError);
     expect(storage.delete).toHaveBeenCalledWith('problems/abc.jpg');
+  });
+
+  it('registra a criação no histórico de status', async () => {
+    const res = await service.create('user-1', dto, image);
+
+    expect(problems.addStatusHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        problemaId: res.id,
+        statusAnterior: null,
+        statusNovo: StatusProblema.APROVADO,
+        alteradoPor: 'user-1',
+      }),
+      {},
+    );
+  });
+
+  describe('updateStatus', () => {
+    it('muda o status e grava o histórico na mesma transação', async () => {
+      problems.findStatusForUpdate.mockResolvedValue(StatusProblema.APROVADO);
+
+      const res = await service.updateStatus('prob-1', 'gestor-1', {
+        status: StatusProblema.EM_ANALISE,
+        observacao: 'Vistoria agendada',
+      });
+
+      expect(res).toMatchObject({
+        problemaId: 'prob-1',
+        statusAnterior: StatusProblema.APROVADO,
+        statusNovo: StatusProblema.EM_ANALISE,
+        observacao: 'Vistoria agendada',
+        alteradoPor: 'gestor-1',
+      });
+      expect(problems.updateStatus).toHaveBeenCalledWith(
+        'prob-1',
+        StatusProblema.EM_ANALISE,
+        {},
+      );
+      expect(problems.addStatusHistory).toHaveBeenCalledWith(res, {});
+    });
+
+    it('recusa com 409 uma mudança fora do fluxo', async () => {
+      problems.findStatusForUpdate.mockResolvedValue(StatusProblema.APROVADO);
+
+      await expect(
+        service.updateStatus('prob-1', 'gestor-1', {
+          status: StatusProblema.RESOLVIDO,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(problems.updateStatus).not.toHaveBeenCalled();
+      expect(problems.addStatusHistory).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 quando a ocorrência não existe', async () => {
+      problems.findStatusForUpdate.mockResolvedValue(null);
+
+      await expect(
+        service.updateStatus('prob-x', 'gestor-1', {
+          status: StatusProblema.EM_ANALISE,
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('getStatusHistory', () => {
+    it('responde 404 quando a ocorrência não existe', async () => {
+      problems.exists.mockResolvedValue(false);
+
+      await expect(service.getStatusHistory('prob-x')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('converte as linhas do banco', async () => {
+      const createdAt = new Date('2026-11-28T12:00:00Z');
+      problems.exists.mockResolvedValue(true);
+      problems.findStatusHistory.mockResolvedValue([
+        {
+          id: 'h-1',
+          problema_id: 'prob-1',
+          status_anterior: null,
+          status_novo: StatusProblema.APROVADO,
+          observacao: null,
+          alterado_por: 'user-1',
+          created_at: createdAt,
+        },
+      ]);
+
+      await expect(service.getStatusHistory('prob-1')).resolves.toEqual([
+        {
+          id: 'h-1',
+          problemaId: 'prob-1',
+          statusAnterior: null,
+          statusNovo: StatusProblema.APROVADO,
+          observacao: null,
+          alteradoPor: 'user-1',
+          createdAt,
+        },
+      ]);
+    });
   });
 });

@@ -18,8 +18,16 @@ pnpm start:dev                # http://localhost:3000/docs
 ```
 
 O **MySQL é fornecido externamente** e já deve ter o schema da seção 2 do plano
-(`cep`, `usuario`, `problema`, `imagem`, `palavra_chave`). O bucket do MinIO é
-criado automaticamente no boot.
+(`cep`, `usuario`, `problema`, `imagem`, `palavra_chave`), mais o
+[`003_status_e_historico.sql`](src/database/migrations/003_status_e_historico.sql)
+(papel de gestor e histórico de status). O bucket do MinIO é criado
+automaticamente no boot.
+
+Para tornar alguém gestor (o novo papel vale a partir do próximo login):
+
+```sql
+UPDATE usuario SET papel = 'GESTOR' WHERE email = 'gestor@prefeitura.gov.br';
+```
 
 ### Docker da API
 
@@ -39,7 +47,22 @@ docker run --env-file .env -p 3000:3000 problemas-api
 | `POST` | `/users` | — | Cadastro (`201`, `400`, `409`) |
 | `POST` | `/auth/login` | — | Devolve `accessToken` (`200`, `400`, `401`) |
 | `POST` | `/problems` | Bearer | Multipart com `imagem`, `latitude`, `longitude`, `cep`, `tipoProblema?` (`201`, `400`, `401`, `413`, `415`, `422`, `503`) |
+| `PATCH` | `/problems/:id/status` | Bearer, gestor | Body `{ status, observacao? }` (`200`, `400`, `401`, `403`, `404`, `409`) |
+| `GET` | `/problems/:id/historico` | Bearer | Histórico de status da ocorrência (`200`, `400`, `401`, `404`) |
 | `GET` | `/health` | — | `{"status":"ok"}` |
+
+### Fluxo de status
+
+```
+APROVADO ──► EM_ANALISE ──► EM_ANDAMENTO ──► RESOLVIDO
+   │              │
+   └──────────────┴──► REJEITADO
+```
+
+Toda ocorrência nasce `APROVADO` (a IA validou a foto). Só o gestor muda o
+status; cada mudança, inclusive a criação, fica em `problema_status_historico`
+com quem mudou e uma observação opcional. `RESOLVIDO` e `REJEITADO` são finais;
+qualquer outra mudança responde `409`.
 
 ## Estrutura
 

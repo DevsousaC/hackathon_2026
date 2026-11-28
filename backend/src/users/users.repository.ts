@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Sexo } from '../common/enums/tipo-problema.enum';
+import { Papel, Sexo } from '../common/enums/tipo-problema.enum';
 import { DatabaseService, Queryable } from '../database/database.service';
 
 export interface UsuarioRow {
@@ -13,6 +13,7 @@ export interface UsuarioRow {
   cep: string;
   numero_casa: string;
   complemento: string | null;
+  papel: Papel;
   created_at: Date;
 }
 
@@ -37,7 +38,7 @@ export class UsersRepository {
   findByEmail(email: string): Promise<UsuarioRow | null> {
     return this.db.queryOne<UsuarioRow>(
       `SELECT id, nome, email, senha_hash, cpf, sexo, ano_nascimento, cep,
-              numero_casa, complemento, created_at
+              numero_casa, complemento, papel, created_at
          FROM usuario
         WHERE email = ?
         LIMIT 1`,

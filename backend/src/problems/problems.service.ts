@@ -1,6 +1,8 @@
 import {
+  ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -20,7 +22,12 @@ import {
   ProblemResponseDto,
 } from './dto/problem-response.dto';
 import { ValidatedImage } from './pipes/image-file.pipe';
-import { ProblemsRepository } from './problems.repository';
+import {
+  StatusHistoryEntryDto,
+  UpdateStatusDto,
+} from './dto/update-status.dto';
+import { ProblemsRepository, StatusHistoryRow } from './problems.repository';
+import { canTransition } from './status-transitions';
 
 const ER_NO_REFERENCED_ROW_2 = 'ER_NO_REFERENCED_ROW_2';
 
@@ -97,6 +104,18 @@ export class ProblemsService {
           },
           conn,
         );
+        await this.problems.addStatusHistory(
+          {
+            id: randomUUID(),
+            problemaId: id,
+            statusAnterior: null,
+            statusNovo: status,
+            observacao: null,
+            alteradoPor: usuarioId,
+            createdAt,
+          },
+          conn,
+        );
       });
     } catch (err) {
       // 5) Compensação: não deixa arquivo órfão no bucket.
@@ -127,4 +146,55 @@ export class ProblemsService {
       createdAt,
     };
   }
+
+  async updateStatus(
+    problemaId: string,
+    gestorId: string,
+    dto: UpdateStatusDto,
+  ): Promise<StatusHistoryEntryDto> {
+    const entry: StatusHistoryEntryDto = {
+      id: randomUUID(),
+      problemaId,
+      statusAnterior: null,
+      statusNovo: dto.status,
+      observacao: dto.observacao ?? null,
+      alteradoPor: gestorId,
+      createdAt: new Date(),
+    };
+
+    await this.db.transaction(async (conn) => {
+      const atual = await this.problems.findStatusForUpdate(problemaId, conn);
+      if (!atual) throw new NotFoundException('Ocorrência não encontrada');
+      if (!canTransition(atual, dto.status)) {
+        throw new ConflictException(
+          `Não é possível mudar o status de ${atual} para ${dto.status}`,
+        );
+      }
+      entry.statusAnterior = atual;
+      await this.problems.updateStatus(problemaId, dto.status, conn);
+      await this.problems.addStatusHistory(entry, conn);
+    });
+
+    return entry;
+  }
+
+  async getStatusHistory(problemaId: string): Promise<StatusHistoryEntryDto[]> {
+    if (!(await this.problems.exists(problemaId))) {
+      throw new NotFoundException('Ocorrência não encontrada');
+    }
+    const rows = await this.problems.findStatusHistory(problemaId);
+    return rows.map(toHistoryEntry);
+  }
+}
+
+function toHistoryEntry(r: StatusHistoryRow): StatusHistoryEntryDto {
+  return {
+    id: r.id,
+    problemaId: r.problema_id,
+    statusAnterior: r.status_anterior,
+    statusNovo: r.status_novo,
+    observacao: r.observacao,
+    alteradoPor: r.alterado_por,
+    createdAt: r.created_at,
+  };
 }

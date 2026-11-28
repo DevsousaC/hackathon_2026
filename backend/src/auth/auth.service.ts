@@ -27,7 +27,10 @@ export class AuthService {
       throw new UnauthorizedException('E-mail ou senha inválidos');
     }
 
-    const accessToken = await this.jwt.signAsync({ sub: user.id });
+    const accessToken = await this.jwt.signAsync({
+      sub: user.id,
+      papel: user.papel,
+    });
     return {
       accessToken,
       tokenType: 'Bearer',
