@@ -7,8 +7,8 @@ import { EnvironmentVariables } from '../config/env.validation';
 import { UsersService } from '../users/users.service';
 import { LoginDto, LoginResponseDto } from './dto/login.dto';
 
-// Hash válido de uma senha aleatória: compara mesmo quando o e-mail não
-// existe, para o tempo de resposta não revelar quais e-mails estão cadastrados.
+// Hash válido de uma senha aleatória: compara mesmo quando o CPF não existe
+// (ou não tem senha), para o tempo de resposta não revelar quem é cadastrado.
 const DUMMY_HASH = hashSync(randomUUID(), 10);
 
 @Injectable()
@@ -20,14 +20,17 @@ export class AuthService {
   ) {}
 
   async login(dto: LoginDto): Promise<LoginResponseDto> {
-    const user = await this.users.findByEmail(dto.email);
+    const user = await this.users.findByCpf(dto.cpf);
+    // Usuários do seed têm senha_hash NULL: nunca autenticam.
     const ok = await compare(dto.senha, user?.senha_hash ?? DUMMY_HASH);
 
-    if (!user || !ok) {
-      throw new UnauthorizedException('E-mail ou senha inválidos');
+    if (!user?.senha_hash || !ok) {
+      throw new UnauthorizedException('CPF ou senha inválidos');
     }
 
-    const accessToken = await this.jwt.signAsync({ sub: user.id });
+    const accessToken = await this.jwt.signAsync({
+      sub: String(user.id_usuario),
+    });
     return {
       accessToken,
       tokenType: 'Bearer',

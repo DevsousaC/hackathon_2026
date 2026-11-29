@@ -5,6 +5,7 @@ import { validateEnv } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health.controller';
 import { ProblemsModule } from './problems/problems.module';
+import { TiposOcorrenciaModule } from './tipos-ocorrencia/tipos-ocorrencia.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -17,6 +18,7 @@ import { UsersModule } from './users/users.module';
     DatabaseModule,
     UsersModule,
     AuthModule,
+    TiposOcorrenciaModule,
     ProblemsModule,
   ],
   controllers: [HealthController],

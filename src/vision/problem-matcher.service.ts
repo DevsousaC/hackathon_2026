@@ -29,7 +29,7 @@ export class ProblemMatcherService implements OnModuleInit {
     this.logger.log(`${this.keywords.length} palavras-chave carregadas`);
     if (this.keywords.length === 0) {
       this.logger.warn(
-        'Tabela palavra_chave vazia: todas as ocorrências serão rejeitadas',
+        'Tabela palavras_chave vazia: todas as ocorrências serão rejeitadas',
       );
     }
   }

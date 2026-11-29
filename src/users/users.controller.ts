@@ -18,7 +18,7 @@ export class UsersController {
   @HttpCode(HttpStatus.CREATED)
   @ApiCreatedResponse({ type: UserResponseDto, description: 'Usuário criado' })
   @ApiBadRequestResponse({ description: 'Dados inválidos' })
-  @ApiConflictResponse({ description: 'E-mail ou CPF já cadastrado' })
+  @ApiConflictResponse({ description: 'CPF já cadastrado' })
   create(@Body() dto: CreateUserDto): Promise<UserResponseDto> {
     return this.usersService.create(dto);
   }

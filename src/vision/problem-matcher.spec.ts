@@ -1,15 +1,20 @@
-import { TipoProblema } from '../common/enums/tipo-problema.enum';
 import type { Keyword } from './keywords.repository';
 import { matchCaption, normalize } from './problem-matcher';
 
+// IDs conforme o seed de tipos_ocorrencias.
+const BURACO = 2;
+const GALHO = 6;
+const BUEIRO = 7;
+const ENTULHO = 10;
+
 const keywords: Keyword[] = [
-  { palavra: 'pothole', tipoProblema: TipoProblema.BURACO },
-  { palavra: 'hole', tipoProblema: TipoProblema.BURACO },
-  { palavra: 'damaged road', tipoProblema: TipoProblema.BURACO },
-  { palavra: 'fallen branch', tipoProblema: TipoProblema.PODA_ARVORE },
-  { palavra: 'sewage', tipoProblema: TipoProblema.ESGOTO_CEU_ABERTO },
-  { palavra: 'debris', tipoProblema: TipoProblema.ENTULHO },
-  { palavra: 'pile of trash', tipoProblema: TipoProblema.ENTULHO },
+  { palavra: 'pothole', idTipoOcorr: BURACO },
+  { palavra: 'hole', idTipoOcorr: BURACO },
+  { palavra: 'damaged road', idTipoOcorr: BURACO },
+  { palavra: 'fallen branch', idTipoOcorr: GALHO },
+  { palavra: 'sewage', idTipoOcorr: BUEIRO },
+  { palavra: 'debris', idTipoOcorr: ENTULHO },
+  { palavra: 'pile of trash', idTipoOcorr: ENTULHO },
 ];
 
 describe('normalize', () => {
@@ -28,7 +33,7 @@ describe('matchCaption', () => {
     );
     expect(r).toEqual({
       matched: true,
-      tipoSugerido: TipoProblema.BURACO,
+      idTipoSugerido: BURACO,
       palavras: ['pothole'],
     });
   });
@@ -36,7 +41,7 @@ describe('matchCaption', () => {
   it('não casa quando nenhuma palavra aparece', () => {
     const r = matchCaption('A cat sleeping on a sofa.', keywords);
     expect(r).toEqual({ matched: false, palavras: [] });
-    expect(r.tipoSugerido).toBeUndefined();
+    expect(r.idTipoSugerido).toBeUndefined();
   });
 
   it('não casa substring dentro de outra palavra', () => {
@@ -53,7 +58,7 @@ describe('matchCaption', () => {
 
   it('casa expressão com mais de uma palavra', () => {
     const r = matchCaption('A pile of trash next to a wall.', keywords);
-    expect(r.tipoSugerido).toBe(TipoProblema.ENTULHO);
+    expect(r.idTipoSugerido).toBe(ENTULHO);
     expect(r.palavras).toEqual(['pile of trash']);
   });
 
@@ -68,7 +73,7 @@ describe('matchCaption', () => {
       'A damaged road with a pothole and some debris.',
       keywords,
     );
-    expect(r.tipoSugerido).toBe(TipoProblema.BURACO);
+    expect(r.idTipoSugerido).toBe(BURACO);
     expect(r.palavras).toEqual(['pothole', 'damaged road', 'debris']);
   });
 
@@ -77,6 +82,6 @@ describe('matchCaption', () => {
       'Debris and a fallen branch on the sidewalk.',
       keywords,
     );
-    expect(r.tipoSugerido).toBe(TipoProblema.PODA_ARVORE);
+    expect(r.idTipoSugerido).toBe(GALHO);
   });
 });

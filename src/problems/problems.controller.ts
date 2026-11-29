@@ -62,10 +62,11 @@ export class ProblemsController {
   @ApiBody({ type: CreateProblemMultipartDto })
   @ApiCreatedResponse({
     type: ProblemResponseDto,
-    description: 'Ocorrência aprovada e registrada',
+    description: 'Ocorrência aprovada: gravada com ordem de serviço aberta',
   })
   @ApiBadRequestResponse({
-    description: 'Campos inválidos ou imagem ausente/corrompida',
+    description:
+      'Campos inválidos, idTipoOcorr inexistente ou imagem ausente/corrompida',
   })
   @ApiUnauthorizedResponse({
     description: 'Token ausente, inválido ou expirado',
@@ -74,7 +75,8 @@ export class ProblemsController {
   @ApiUnsupportedMediaTypeResponse({ description: 'Imagem não é JPEG/PNG' })
   @ApiUnprocessableEntityResponse({
     type: ProblemRejectedDto,
-    description: 'Nenhuma palavra-chave casou com a descrição da imagem',
+    description:
+      'Nenhuma palavra-chave casou com a legenda. A ocorrência fica gravada com a imagem rejeitada e sem ordem de serviço.',
   })
   @ApiServiceUnavailableResponse({ description: 'Serviço VLM indisponível' })
   create(

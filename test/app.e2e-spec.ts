@@ -52,6 +52,6 @@ describe('App (e2e)', () => {
   it('POST /users com dados inválidos → 400', () =>
     request(app.getHttpServer())
       .post('/users')
-      .send({ email: 'x', cpf: '11111111111' })
+      .send({ nome: 'x', cpf: '11111111111' })
       .expect(400));
 });

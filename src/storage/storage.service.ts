@@ -76,8 +76,12 @@ export class StorageService implements OnModuleInit {
     await this.client.removeObject(this.bucket, objectKey);
   }
 
-  /** URL assinada com validade curta (MINIO_URL_EXPIRES_IN). */
-  getUrl(objectKey: string): Promise<string> {
+  /**
+   * URL assinada com validade curta (MINIO_URL_EXPIRES_IN). Valores que já
+   * são URLs (registros antigos do seed em `imagens.url`) voltam como estão.
+   */
+  async getUrl(objectKey: string): Promise<string> {
+    if (/^https?:\/\//i.test(objectKey)) return objectKey;
     return this.publicClient.presignedGetObject(
       this.bucket,
       objectKey,

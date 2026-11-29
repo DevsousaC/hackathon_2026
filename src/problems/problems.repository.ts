@@ -1,69 +1,79 @@
 import { Injectable } from '@nestjs/common';
-import {
-  StatusProblema,
-  TipoProblema,
-} from '../common/enums/tipo-problema.enum';
+import { StatusImagem, StatusOrdem } from '../common/enums/status.enum';
 import { DatabaseService, Queryable } from '../database/database.service';
 
-export interface NewProblema {
-  id: string;
-  usuarioId: string;
-  tipoProblema: TipoProblema;
-  status: StatusProblema;
+export interface NewImagem {
+  /** Chave do objeto no MinIO (a coluna se chama `url`). */
+  objectKey: string;
+  status: StatusImagem;
+  descricaoVlm: string;
+}
+
+export interface NewOcorrencia {
+  idUsuario: number;
+  idTipoOcorr: number;
+  cep: string;
   latitude: number;
   longitude: number;
-  cep: string;
-  descricaoVlm: string | null;
+  idImagem: number;
+  descricao: string | null;
   createdAt: Date;
 }
 
-export interface NewImagem {
-  id: string;
-  problemaId: string;
-  objectKey: string;
-  mimeType: string;
-  tamanhoBytes: number;
-  createdAt: Date;
-}
+/** `descricao_vlm` é VARCHAR(500). */
+const MAX_DESCRICAO_VLM = 500;
 
 @Injectable()
 export class ProblemsRepository {
   constructor(private readonly db: DatabaseService) {}
 
-  async create(p: NewProblema, conn?: Queryable): Promise<void> {
-    await this.db.execute(
-      `INSERT INTO problema
-         (id, usuario_id, tipo_problema, status, latitude, longitude, cep,
-          descricao_vlm, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        p.id,
-        p.usuarioId,
-        p.tipoProblema,
-        p.status,
-        p.latitude,
-        p.longitude,
-        p.cep,
-        p.descricaoVlm,
-        p.createdAt,
-      ],
+  /** Devolve o `id_imagem` gerado. */
+  async createImagem(i: NewImagem, conn?: Queryable): Promise<number> {
+    const result = await this.db.execute(
+      `INSERT INTO imagens (url, status_imagem, descricao_vlm) VALUES (?, ?, ?)`,
+      [i.objectKey, i.status, i.descricaoVlm.slice(0, MAX_DESCRICAO_VLM)],
       conn,
     );
+    return result.insertId;
   }
 
-  async addImage(i: NewImagem, conn?: Queryable): Promise<void> {
-    await this.db.execute(
-      `INSERT INTO imagem (id, problema_id, object_key, mime_type, tamanho_bytes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+  /**
+   * Devolve o `id_ocorrencia` gerado. O ponto é montado em WKT com
+   * `axis-order=long-lat` para não depender da ordem padrão do SRID 4326
+   * (que no MySQL é latitude-longitude).
+   */
+  async createOcorrencia(o: NewOcorrencia, conn?: Queryable): Promise<number> {
+    const wkt = `POINT(${o.longitude} ${o.latitude})`;
+    const result = await this.db.execute(
+      `INSERT INTO ocorrencias
+         (id_usuario, id_tipo_ocorr, cep, coordenadas, id_imagem, descricao, data_hora_criacao)
+       VALUES (?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'), ?, ?, ?)`,
       [
-        i.id,
-        i.problemaId,
-        i.objectKey,
-        i.mimeType,
-        i.tamanhoBytes,
-        i.createdAt,
+        o.idUsuario,
+        o.idTipoOcorr,
+        o.cep,
+        wkt,
+        o.idImagem,
+        o.descricao,
+        o.createdAt,
       ],
       conn,
     );
+    return result.insertId;
+  }
+
+  /** Abre a ordem de serviço (1:1 com a ocorrência). Devolve o id gerado. */
+  async createOrdemServico(
+    idOcorrencia: number,
+    createdAt: Date,
+    conn?: Queryable,
+  ): Promise<number> {
+    const result = await this.db.execute(
+      `INSERT INTO ordem_servico (id_ocorrencia, status_ordem, data_hora_criacao)
+       VALUES (?, ?, ?)`,
+      [idOcorrencia, StatusOrdem.ABERTA, createdAt],
+      conn,
+    );
+    return result.insertId;
   }
 }

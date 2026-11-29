@@ -1,9 +1,9 @@
-import { TipoProblema } from '../common/enums/tipo-problema.enum';
 import type { Keyword } from './keywords.repository';
 
 export interface MatchResult {
   matched: boolean;
-  tipoSugerido?: TipoProblema;
+  /** `id_tipo_ocorr` com mais palavras casadas (só quando `matched`). */
+  idTipoSugerido?: number;
   /** Palavras-chave (como estão no banco) que casaram com a legenda. */
   palavras: string[];
 }
@@ -29,7 +29,7 @@ export function matchCaption(
   keywords: readonly Keyword[],
 ): MatchResult {
   const haystack = ` ${normalize(caption)} `;
-  const counts = new Map<TipoProblema, number>();
+  const counts = new Map<number, number>();
   const palavras: string[] = [];
 
   for (const kw of keywords) {
@@ -42,20 +42,20 @@ export function matchCaption(
     if (!found) continue;
 
     palavras.push(kw.palavra);
-    counts.set(kw.tipoProblema, (counts.get(kw.tipoProblema) ?? 0) + 1);
+    counts.set(kw.idTipoOcorr, (counts.get(kw.idTipoOcorr) ?? 0) + 1);
   }
 
   if (palavras.length === 0) return { matched: false, palavras };
 
-  let tipoSugerido: TipoProblema | undefined;
+  let idTipoSugerido: number | undefined;
   let best = 0;
   for (const [tipo, count] of counts) {
     // Map mantém a ordem de inserção, então `>` preserva o primeiro em empate.
     if (count > best) {
       best = count;
-      tipoSugerido = tipo;
+      idTipoSugerido = tipo;
     }
   }
 
-  return { matched: true, tipoSugerido, palavras };
+  return { matched: true, idTipoSugerido, palavras };
 }
