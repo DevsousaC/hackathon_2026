@@ -30,6 +30,7 @@ export class AuthService {
 
     const accessToken = await this.jwt.signAsync({
       sub: String(user.id_usuario),
+      papel: user.papel,
     });
     return {
       accessToken,

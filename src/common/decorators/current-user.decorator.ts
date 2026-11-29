@@ -1,8 +1,10 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
+import { Papel } from '../enums/status.enum';
 
 export interface AuthUser {
   id: number;
+  papel: Papel;
 }
 
 export type AuthenticatedRequest = Request & { user?: AuthUser };

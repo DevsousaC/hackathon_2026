@@ -1,24 +1,30 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { StatusImagem, StatusOrdem } from '../common/enums/status.enum';
 import { DatabaseService } from '../database/database.service';
 import { LocalidadesRepository } from '../localidades/localidades.repository';
+import { LocalidadesService } from '../localidades/localidades.service';
 import { StorageService } from '../storage/storage.service';
 import { TiposOcorrenciaRepository } from '../tipos-ocorrencia/tipos-ocorrencia.repository';
 import { ProblemMatcherService } from '../vision/problem-matcher.service';
 import { VisionService } from '../vision/vision.service';
 import { CreateProblemDto } from './dto/create-problem.dto';
+import { ProblemDetailDto } from './dto/problem-detail.dto';
 import {
   ProblemRejectedDto,
   ProblemResponseDto,
 } from './dto/problem-response.dto';
+import { HistoricoDto, UpdateStatusDto } from './dto/update-status.dto';
 import { ValidatedImage } from './pipes/image-file.pipe';
-import { ProblemsRepository } from './problems.repository';
+import { HistoricoRow, ProblemsRepository } from './problems.repository';
+import { canTransition } from './status-transitions';
 
 const ER_NO_REFERENCED_ROW_2 = 'ER_NO_REFERENCED_ROW_2';
 
@@ -30,6 +36,7 @@ export class ProblemsService {
     private readonly db: DatabaseService,
     private readonly problems: ProblemsRepository,
     private readonly localidades: LocalidadesRepository,
+    private readonly enderecos: LocalidadesService,
     private readonly tipos: TiposOcorrenciaRepository,
     private readonly storage: StorageService,
     private readonly vision: VisionService,
@@ -38,7 +45,7 @@ export class ProblemsService {
 
   /**
    * Fluxo síncrono:
-   *  1. confere o tipo escolhido;
+   *  1. confere o tipo escolhido e completa o endereço pelo CEP (ViaCEP);
    *  2. VLM descreve a imagem e a legenda é comparada às palavras-chave;
    *  3. sobe a imagem no MinIO (aprovada ou rejeitada, ambas ficam guardadas);
    *  4. transação: localidade → imagem → ocorrência → ordem de serviço
@@ -55,6 +62,7 @@ export class ProblemsService {
     if (!(await this.tipos.findById(dto.idTipoOcorr))) {
       throw new BadRequestException('idTipoOcorr inexistente');
     }
+    const endereco = await this.enderecos.resolve(dto.cep);
 
     // 2) Descreve e valida.
     const { caption } = await this.vision.describe(
@@ -74,7 +82,7 @@ export class ProblemsService {
     let ids: { idOcorrencia: number; idOrdem: number | null };
     try {
       ids = await this.db.transaction(async (conn) => {
-        await this.localidades.ensureExists(dto.cep, conn);
+        await this.localidades.save(endereco, conn);
         const idImagem = await this.problems.createImagem(
           { objectKey, status: statusImagem, descricaoVlm: caption },
           conn,
@@ -92,13 +100,24 @@ export class ProblemsService {
           },
           conn,
         );
-        const idOrdem = match.matched
-          ? await this.problems.createOrdemServico(
-              idOcorrencia,
-              createdAt,
-              conn,
-            )
-          : null;
+        if (!match.matched) return { idOcorrencia, idOrdem: null };
+
+        const idOrdem = await this.problems.createOrdemServico(
+          idOcorrencia,
+          createdAt,
+          conn,
+        );
+        await this.problems.addHistorico(
+          {
+            idOrdemServico: idOrdem,
+            statusAnterior: null,
+            statusNovo: StatusOrdem.ABERTA,
+            idUsuario,
+            observacao: 'Aberta no envio da ocorrência',
+            dataHora: createdAt,
+          },
+          conn,
+        );
         return { idOcorrencia, idOrdem };
       });
     } catch (err) {
@@ -151,4 +170,108 @@ export class ProblemsService {
       createdAt,
     };
   }
+
+  async findOne(id: number): Promise<ProblemDetailDto> {
+    const r = await this.problems.findDetail(id);
+    if (!r) throw new NotFoundException('Ocorrência não encontrada');
+    return {
+      id: r.id_ocorrencia,
+      idUsuario: r.id_usuario,
+      idTipoOcorr: r.id_tipo_ocorr,
+      tipo: r.descricao_tipo,
+      departamento: r.nome_departamento,
+      latitude: Number(r.latitude),
+      longitude: Number(r.longitude),
+      endereco: {
+        cep: r.cep,
+        logradouro: r.logradouro,
+        bairro: r.bairro,
+        cidade: r.cidade,
+        uf: r.UF,
+      },
+      descricao: r.descricao,
+      descricaoVlm: r.descricao_vlm,
+      statusImagem: r.status_imagem,
+      ordemServico:
+        r.id_ordem_servico !== null && r.status_ordem !== null
+          ? { id: r.id_ordem_servico, status: r.status_ordem }
+          : null,
+      imagemUrl: r.url ? await this.storage.getUrl(r.url) : null,
+      createdAt: r.data_hora_criacao,
+    };
+  }
+
+  /**
+   * Gestor muda o status da ordem de serviço. O `FOR UPDATE` impede que duas
+   * mudanças simultâneas partam do mesmo status.
+   */
+  updateStatus(
+    idOcorrencia: number,
+    gestorId: number,
+    dto: UpdateStatusDto,
+  ): Promise<HistoricoDto> {
+    return this.db.transaction(async (conn) => {
+      const ordem = await this.problems.findOrdemForUpdate(idOcorrencia, conn);
+      if (!ordem) {
+        if (!(await this.problems.exists(idOcorrencia, conn))) {
+          throw new NotFoundException('Ocorrência não encontrada');
+        }
+        throw new ConflictException(
+          'Ocorrência sem ordem de serviço (imagem rejeitada)',
+        );
+      }
+      if (!canTransition(ordem.status_ordem, dto.status)) {
+        throw new ConflictException(
+          `Mudança de ${ordem.status_ordem} para ${dto.status} não é permitida`,
+        );
+      }
+
+      const dataHora = new Date();
+      await this.problems.updateOrdemStatus(
+        ordem.id_ordem_servico,
+        dto.status,
+        conn,
+      );
+      const id = await this.problems.addHistorico(
+        {
+          idOrdemServico: ordem.id_ordem_servico,
+          statusAnterior: ordem.status_ordem,
+          statusNovo: dto.status,
+          idUsuario: gestorId,
+          observacao: dto.observacao ?? null,
+          dataHora,
+        },
+        conn,
+      );
+      return {
+        id,
+        idOrdemServico: ordem.id_ordem_servico,
+        statusAnterior: ordem.status_ordem,
+        statusNovo: dto.status,
+        alteradoPor: gestorId,
+        observacao: dto.observacao ?? null,
+        dataHora,
+      };
+    });
+  }
+
+  async getHistorico(idOcorrencia: number): Promise<HistoricoDto[]> {
+    if (!(await this.problems.exists(idOcorrencia))) {
+      throw new NotFoundException('Ocorrência não encontrada');
+    }
+    const rows = await this.problems.findHistorico(idOcorrencia);
+    return rows.map(toHistorico);
+  }
+}
+
+function toHistorico(r: HistoricoRow): HistoricoDto {
+  return {
+    id: r.id_historico,
+    idOrdemServico: r.id_ordem_servico,
+    statusAnterior: r.status_anterior,
+    statusNovo: r.status_novo,
+    alteradoPor: r.id_usuario,
+    observacao: r.observacao,
+    dataHora: r.data_hora,
+  };
 }

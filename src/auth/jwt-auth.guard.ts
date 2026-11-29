@@ -6,10 +6,12 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { AuthenticatedRequest } from '../common/decorators/current-user.decorator';
+import { Papel } from '../common/enums/status.enum';
 
 interface JwtPayload {
   /** `usuarios.id_usuario` como string (padrão do JWT). */
   sub: string;
+  papel?: Papel;
 }
 
 @Injectable()
@@ -25,7 +27,10 @@ export class JwtAuthGuard implements CanActivate {
       const payload = await this.jwt.verifyAsync<JwtPayload>(token);
       const id = Number(payload?.sub);
       if (!Number.isInteger(id) || id <= 0) throw new Error('sub inválido');
-      request.user = { id };
+      request.user = {
+        id,
+        papel: payload.papel === Papel.GESTOR ? Papel.GESTOR : Papel.CIDADAO,
+      };
       return true;
     } catch {
       throw new UnauthorizedException('Token inválido ou expirado');

@@ -1,10 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { StatusImagem, StatusOrdem } from '../common/enums/status.enum';
 import { DatabaseService } from '../database/database.service';
 import { LocalidadesRepository } from '../localidades/localidades.repository';
+import { LocalidadesService } from '../localidades/localidades.service';
 import { StorageService } from '../storage/storage.service';
 import { TiposOcorrenciaRepository } from '../tipos-ocorrencia/tipos-ocorrencia.repository';
 import { ProblemMatcherService } from '../vision/problem-matcher.service';
@@ -28,14 +31,27 @@ describe('ProblemsService', () => {
     descricao: 'Buraco na faixa da direita',
   };
   const conn = { tag: 'conn' };
+  const endereco = {
+    cep: '06700000',
+    logradouro: 'Rua das Flores',
+    bairro: 'Centro',
+    cidade: 'Cotia',
+    uf: 'SP',
+  };
 
   let db: { transaction: jest.Mock };
   let problems: {
     createImagem: jest.Mock;
     createOcorrencia: jest.Mock;
     createOrdemServico: jest.Mock;
+    addHistorico: jest.Mock;
+    findOrdemForUpdate: jest.Mock;
+    updateOrdemStatus: jest.Mock;
+    exists: jest.Mock;
+    findHistorico: jest.Mock;
   };
-  let localidades: { ensureExists: jest.Mock };
+  let localidades: { save: jest.Mock };
+  let enderecos: { resolve: jest.Mock };
   let tipos: { findById: jest.Mock };
   let storage: { upload: jest.Mock; delete: jest.Mock; getUrl: jest.Mock };
   let vision: { describe: jest.Mock };
@@ -50,8 +66,17 @@ describe('ProblemsService', () => {
       createImagem: jest.fn().mockResolvedValue(21),
       createOcorrencia: jest.fn().mockResolvedValue(31),
       createOrdemServico: jest.fn().mockResolvedValue(41),
+      addHistorico: jest.fn().mockResolvedValue(51),
+      findOrdemForUpdate: jest.fn().mockResolvedValue({
+        id_ordem_servico: 41,
+        status_ordem: StatusOrdem.ABERTA,
+      }),
+      updateOrdemStatus: jest.fn(),
+      exists: jest.fn().mockResolvedValue(true),
+      findHistorico: jest.fn().mockResolvedValue([]),
     };
-    localidades = { ensureExists: jest.fn() };
+    localidades = { save: jest.fn() };
+    enderecos = { resolve: jest.fn().mockResolvedValue(endereco) };
     tipos = { findById: jest.fn().mockResolvedValue({ id: 2 }) };
     storage = {
       upload: jest.fn().mockResolvedValue('problems/abc.jpg'),
@@ -73,6 +98,7 @@ describe('ProblemsService', () => {
       db as unknown as DatabaseService,
       problems as unknown as ProblemsRepository,
       localidades as unknown as LocalidadesRepository,
+      enderecos as unknown as LocalidadesService,
       tipos as unknown as TiposOcorrenciaRepository,
       storage as unknown as StorageService,
       vision as unknown as VisionService,
@@ -83,7 +109,8 @@ describe('ProblemsService', () => {
   it('aprovada: grava imagem, ocorrência e abre ordem de serviço', async () => {
     const res = await service.create(7, dto, image);
 
-    expect(localidades.ensureExists).toHaveBeenCalledWith('06700000', conn);
+    expect(enderecos.resolve).toHaveBeenCalledWith('06700000');
+    expect(localidades.save).toHaveBeenCalledWith(endereco, conn);
     expect(problems.createImagem).toHaveBeenCalledWith(
       {
         objectKey: 'problems/abc.jpg',
@@ -105,6 +132,15 @@ describe('ProblemsService', () => {
     expect(problems.createOrdemServico).toHaveBeenCalledWith(
       31,
       expect.any(Date),
+      conn,
+    );
+    expect(problems.addHistorico).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idOrdemServico: 41,
+        statusAnterior: null,
+        statusNovo: StatusOrdem.ABERTA,
+        idUsuario: 7,
+      }),
       conn,
     );
     expect(res).toMatchObject({
@@ -133,6 +169,7 @@ describe('ProblemsService', () => {
       conn,
     );
     expect(problems.createOrdemServico).not.toHaveBeenCalled();
+    expect(problems.addHistorico).not.toHaveBeenCalled();
     expect(storage.delete).not.toHaveBeenCalled();
   });
 
@@ -152,5 +189,74 @@ describe('ProblemsService', () => {
 
     await expect(service.create(7, dto, image)).rejects.toBe(dbError);
     expect(storage.delete).toHaveBeenCalledWith('problems/abc.jpg');
+  });
+
+  it('CEP não encontrado no ViaCEP: 400 sem chamar a VLM', async () => {
+    enderecos.resolve.mockRejectedValue(
+      new BadRequestException('CEP não encontrado'),
+    );
+
+    await expect(service.create(7, dto, image)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(vision.describe).not.toHaveBeenCalled();
+  });
+
+  describe('updateStatus', () => {
+    it('aberta → em_andamento: atualiza a OS e grava o histórico com o gestor', async () => {
+      const res = await service.updateStatus(31, 11, {
+        status: StatusOrdem.EM_ANDAMENTO,
+        observacao: 'Equipe a caminho',
+      });
+
+      expect(problems.findOrdemForUpdate).toHaveBeenCalledWith(31, conn);
+      expect(problems.updateOrdemStatus).toHaveBeenCalledWith(
+        41,
+        StatusOrdem.EM_ANDAMENTO,
+        conn,
+      );
+      expect(problems.addHistorico).toHaveBeenCalledWith(
+        expect.objectContaining({
+          idOrdemServico: 41,
+          statusAnterior: StatusOrdem.ABERTA,
+          statusNovo: StatusOrdem.EM_ANDAMENTO,
+          idUsuario: 11,
+          observacao: 'Equipe a caminho',
+        }),
+        conn,
+      );
+      expect(res).toMatchObject({ id: 51, alteradoPor: 11 });
+    });
+
+    it('mudança fora do fluxo: 409 sem gravar', async () => {
+      await expect(
+        service.updateStatus(31, 11, { status: StatusOrdem.CONCLUIDA }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(problems.updateOrdemStatus).not.toHaveBeenCalled();
+    });
+
+    it('ocorrência inexistente: 404', async () => {
+      problems.findOrdemForUpdate.mockResolvedValue(null);
+      problems.exists.mockResolvedValue(false);
+
+      await expect(
+        service.updateStatus(999, 11, { status: StatusOrdem.CANCELADA }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('ocorrência rejeitada (sem OS): 409', async () => {
+      problems.findOrdemForUpdate.mockResolvedValue(null);
+
+      await expect(
+        service.updateStatus(31, 11, { status: StatusOrdem.CANCELADA }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  it('getHistorico de ocorrência inexistente: 404', async () => {
+    problems.exists.mockResolvedValue(false);
+    await expect(service.getHistorico(999)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 });

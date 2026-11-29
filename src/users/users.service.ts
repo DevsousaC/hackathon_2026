@@ -1,7 +1,13 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { hash } from 'bcrypt';
 import { ER_DUP_ENTRY } from '../database/database.constants';
+import { Papel } from '../common/enums/status.enum';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UsuarioPapelDto } from './dto/update-papel.dto';
 import { UserResponseDto } from './dto/user-response.dto';
 import { UsersRepository, UsuarioRow } from './users.repository';
 
@@ -33,6 +39,24 @@ export class UsersService {
       }
       throw err;
     }
+  }
+
+  /**
+   * Gestor promove cidadão a gestor ou rebaixa gestor. Ninguém rebaixa a si
+   * mesmo, para o sistema nunca ficar sem gestor. Vale no próximo login.
+   */
+  async updatePapel(
+    gestorId: number,
+    id: number,
+    papel: Papel,
+  ): Promise<UsuarioPapelDto> {
+    if (id === gestorId && papel !== Papel.GESTOR) {
+      throw new ConflictException('Um gestor não pode rebaixar a si mesmo');
+    }
+    const user = await this.users.findById(id);
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+    if (user.papel !== papel) await this.users.updatePapel(id, papel);
+    return { id, nome: user.nome, papel };
   }
 
   findByCpf(cpf: string): Promise<UsuarioRow | null> {

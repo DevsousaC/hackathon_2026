@@ -19,3 +19,9 @@ export enum Sexo {
   F = 'F',
   OUTRO = 'O',
 }
+
+/** `usuarios.papel`. Todo cadastro nasce CIDADAO. */
+export enum Papel {
+  CIDADAO = 'CIDADAO',
+  GESTOR = 'GESTOR',
+}
