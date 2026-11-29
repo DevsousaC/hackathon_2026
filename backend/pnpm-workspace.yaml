@@ -1,0 +1,4 @@
+allowBuilds:
+  bcrypt: true
+  '@parcel/watcher': true
+  '@scarf/scarf': false
