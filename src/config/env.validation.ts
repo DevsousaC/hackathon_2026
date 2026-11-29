@@ -107,6 +107,15 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1000)
   VLM_TIMEOUT_MS = 15000;
+
+  // --- ViaCEP (endereço completo a partir do CEP) ---
+  @IsUrl({ require_tld: false, require_protocol: true })
+  VIACEP_URL = 'https://viacep.com.br/ws';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(500)
+  VIACEP_TIMEOUT_MS = 5000;
 }
 
 export function validateEnv(config: Record<string, unknown>) {
